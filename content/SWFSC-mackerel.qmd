@@ -45,7 +45,8 @@ FIMS::clear()
 
 #--------------------------------------------------------
 # Set-up color palette
-cbPalette <- c("#000000", "#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7")
+# cbPalette <- c("#000000", "#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7")
+cbPalette <- c("#A63603", "#E6550D", "#08306B", "#08519C","#2171B5","#6BAED6", "#88419D")
 
 # Import data copied+formatted from SS3 model files (fims_data)
 load("C:/Users/alex.jensen/Documents/GitHub/Mackerel-SA-2027_Update/Data/FIMS inputs/bench_data.RData")
@@ -637,7 +638,7 @@ ggplot2::ggsave(
 )
 
 #------------------------------------------------------------------------
-#-----Calculate age-1+ biomass
+#-----Calculate age-1+, age-0+ biomass
 # fims_names <- c("fims_singleQ", "fims_annualQ", "fims_fixannualQ", "fims_custannualQ")
 fims_names <- c("fims_singleQ", "fims_annualQ", "fims_fixannualQ", "fims_blockannualQ")
 
@@ -667,6 +668,9 @@ age1plus_singleQ <- naa1 |>
   dplyr::filter(age != 0) |>
   dplyr::group_by(year) |>
   dplyr::summarize(fims_singleQ = sum(weight))
+age0plus_singleQ <- naa1 |>
+  dplyr::group_by(year) |>
+  dplyr::summarize(fims_singleQ = sum(weight))
 rm(naa1, waa, naa)
 
 # fims_annualQ
@@ -692,6 +696,9 @@ naa1 <- naa1 |>
   dplyr::mutate(weight = value * waa)
 age1plus_annualQ <- naa1 |>
   dplyr::filter(age != 0) |>
+  dplyr::group_by(year) |>
+  dplyr::summarize(fims_annualQ = sum(weight))
+age0plus_annualQ <- naa1 |>
   dplyr::group_by(year) |>
   dplyr::summarize(fims_annualQ = sum(weight))
 rm(naa1, waa, naa)
@@ -721,6 +728,9 @@ age1plus_fixannualQ <- naa1 |>
   dplyr::filter(age != 0) |>
   dplyr::group_by(year) |>
   dplyr::summarize(fims_fixannualQ = sum(weight))
+age0plus_fixannualQ <- naa1 |>
+  dplyr::group_by(year) |>
+  dplyr::summarize(fims_fixannualQ = sum(weight))
 rm(naa1, waa, naa)
 
 # fims_blockannualQ
@@ -746,6 +756,9 @@ naa1 <- naa1 |>
   dplyr::mutate(weight = value * waa)
 age1plus_blockannualQ <- naa1 |>
   dplyr::filter(age != 0) |>
+  dplyr::group_by(year) |>
+  dplyr::summarize(fims_blockannualQ = sum(weight))
+age0plus_blockannualQ <- naa1 |>
   dplyr::group_by(year) |>
   dplyr::summarize(fims_blockannualQ = sum(weight))
 rm(naa1, waa, naa)
@@ -779,12 +792,24 @@ bio1 <- modfit$timeseries |>
   dplyr::select(Yr, Bio_smry) |>
   dplyr::mutate(year = Yr, ss3 = Bio_smry) |>
   dplyr::select(-Yr, -Bio_smry)
+bioall1 <- modfit$batage |>
+  dplyr::filter(`Beg/Mid` == "B") |>
+  dplyr::select(Yr, `0`:`8`) |>
+  dplyr::mutate(year = Yr, 
+                ss3 = rowSums(pick(`0`, `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`))) |>
+  dplyr::select(year, ss3)
 
 # ss3_fimslike
 bio2 <- modfit_fimslike$timeseries |>
   dplyr::select(Yr, Bio_smry) |>
   dplyr::mutate(year = Yr, ss3_fimslike = Bio_smry) |>
   dplyr::select(-Yr, -Bio_smry)
+bioall2 <- modfit_fimslike$batage |>
+  dplyr::filter(`Beg/Mid` == "B") |>
+  dplyr::select(Yr, `0`:`8`) |>
+  dplyr::mutate(year = Yr, 
+                ss3_fimslike = rowSums(pick(`0`, `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`))) |>
+  dplyr::select(year, ss3_fimslike)
 
 # Combine all
 age1plus <- age1plus_singleQ |>
@@ -794,6 +819,13 @@ age1plus <- age1plus_singleQ |>
   dplyr::left_join(age1plus_blockannualQ) |>
   dplyr::left_join(bio1, by = "year") |>
   dplyr::left_join(bio2, by = "year")
+age0plus <- age0plus_singleQ |>
+  dplyr::left_join(age0plus_annualQ) |>
+  dplyr::left_join(age0plus_fixannualQ) |>
+  # dplyr::left_join(age1plus_custannualQ) |>
+  dplyr::left_join(age0plus_blockannualQ) |>
+  dplyr::left_join(bioall1, by = "year") |>
+  dplyr::left_join(bioall2, by = "year")
 
 # Plot full time series of age-1+ biomass
 age1plus |>
@@ -828,6 +860,20 @@ ggplot2::ggsave(
   height = 5.25
 )
 
+# Plot full time series of age-0+ biomass
+age0plus |>
+  reshape2::melt(id.var = "year") |>
+  dplyr::mutate(type = factor(variable, levels = c("ss3", "ss3_fimslike", "fims_fixannualQ",
+                                               "fims_singleQ", "fims_annualQ", "fims_blockannualQ"))) |>
+  ggplot2::ggplot(ggplot2::aes(x = year, y = value, group = type, color = type)) +
+  ggplot2::geom_point() +
+  ggplot2::geom_line() +
+  ggplot2::scale_color_manual(values = cbPalette) + 
+  ggplot2::ylab("Age-0+ biomass (mt)") +
+  ggplot2::theme_bw() +
+  ggplot2::theme(legend.position.inside = c(.9, .9))
+ggplot2::ggsave("figures/SWFSC-mackerel-age0plusbio.png", width = 6.8, height = 5.25)
+
 #------------------------------------------------------------------------
 #------Recruitment
 # Divide FIMS recruits by 1000 to match reporting in SS3
@@ -859,8 +905,33 @@ recs |>
 ggplot2::ggsave("figures/SWFSC-mackerel-recruitment.png", width = 6.8, height = 5.25)
 
 #------------------------------------------------------------------------
-#------Recruitment deviations (TBD)
+#------Recruitment deviations 
 
+modfit$recruit |>
+  dplyr::select(year = Yr, ss3 = dev) |>
+  dplyr::left_join(modfit_fimslike$recruit |>
+              dplyr::select(year = Yr, ss3_fimslike = dev)) |>
+  dplyr::left_join(output_constQ |>
+              dplyr::filter(label == "log_devs") |>
+              dplyr::select(year, fims_singleQ = estimated)) |>
+  dplyr::left_join(output_annualQ |>
+              dplyr::filter(label == "log_devs") |>
+              dplyr::select(year, fims_annualQ = estimated)) |>
+  dplyr::left_join(output_fixannualQ |>
+              dplyr::filter(label == "log_devs") |>
+              dplyr::select(year, fims_fixannualQ = estimated)) |>
+  dplyr::left_join(output_blockannualQ |>
+              dplyr::filter(label == "log_devs") |>
+              dplyr::select(year, fims_blockannualQ = estimated)) |>
+  tidyr::pivot_longer(cols = ss3:fims_blockannualQ, names_to = "type", values_to = "value") |>
+  dplyr::mutate(type = factor(type, levels = c("ss3", "ss3_fimslike", "fims_fixannualQ",
+                                               "fims_singleQ", "fims_annualQ", "fims_blockannualQ"))) |>
+  ggplot2::ggplot(ggplot2::aes(x = year, y = value, color = type)) +
+  ggplot2::geom_line() +
+  ggplot2::theme_bw() +
+  ggplot2::scale_color_manual(values = cbPalette) + 
+  ggplot2::labs(x = "Year", y = "Log Recruitment")
+ggplot2::ggsave("figures/SWFSC-mackerel-logrecdevs.png", width = 6.8, height = 5.25)
 
 #------------------------------------------------------------------------
 #------Numbers-at-age
@@ -952,7 +1023,90 @@ ggplot2::ggplot(
 ggplot2::ggsave("figures/SWFSC-mackerel-naa.png", width = 6.8, height = 5.25)
 
 #------------------------------------------------------------------------
-#---------Age composition residuals (observed vs expected; TBD)
+#---------Age composition estimates (observed vs expected; run NAA code above first!)
+
+# Survey
+survey_prop <- output_constQ |>
+  dplyr::filter(label == "agecomp_expected", fleet == "survey1") |>
+  dplyr::select(year, age, fims_singleQ = expected) |>
+  dplyr::left_join(output_annualQ |>
+                      dplyr::filter(label == "agecomp_expected", fleet == "survey1") |>
+                      dplyr::select(year, age, fims_annualQ = expected)) |>
+  dplyr::left_join(output_fixannualQ |>
+                    dplyr::filter(label == "agecomp_expected", fleet == "survey1") |>
+                    dplyr::select(year, age, fims_fixannualQ = expected)) |>
+  dplyr::left_join(output_blockannualQ |>
+                  dplyr::filter(label == "agecomp_expected", fleet == "survey1") |>
+                  dplyr::select(year, age, fims_blockannualQ = expected)) |>
+  dplyr::left_join(modfit$agedbase |>
+                     dplyr::filter(Fleet == 2) |>
+                     dplyr::select(year = Yr, age = Bin, ss3 = Exp)) |>
+  dplyr::left_join(modfit_fimslike$agedbase |>
+                     dplyr::filter(Fleet == 2) |>
+                     dplyr::select(year = Yr, age = Bin, ss3_fimslike = Exp)) |>
+  dplyr::left_join(fims_data |>
+                     dplyr::filter(type == "age_comp", fleet == "survey1") |>
+                     dplyr::select(year = timing, age, obs = observed)) |>
+  tidyr::pivot_longer(cols = fims_singleQ:obs, names_to = "type", values_to = "prop")
+                   
+mods <- c("fims_fixannualQ", "fims_singleQ", "fims_annualQ", "fims_blockannualQ")
+for(i in 1:length(mods)){
+  ggplot2::ggplot(
+    survey_prop |> 
+      dplyr::filter(type %in% c("obs", "ss3", mods[i])) |>
+      dplyr::mutate(ylow = 0,
+                    type = factor(type, levels = c("ss3", mods[i], "obs"))),
+    ggplot2::aes(x = as.numeric(age), ymax = prop, ymin = ylow, fill = type)
+  ) +
+  ggplot2::geom_ribbon(alpha = 0.1) +
+  ggplot2::geom_line(ggplot2::aes(y = prop, color = type)) +
+  ggplot2::scale_color_manual(values = cbPalette[c(1,3,7)]) + 
+  ggplot2::scale_fill_manual(values = cbPalette[c(1,3,7)]) +
+  ggplot2::labs(x = "Age", y = "Proportion", title = mods[i]) +
+  ggplot2::facet_wrap(~year)
+ggplot2::ggsave(paste0("figures/SWFSC-mackerel-survagecomp_", mods[i], ".png"), width = 6.8, height = 5.25)
+}
+
+# Fishery
+fishery_prop <- output_constQ |>
+  dplyr::filter(label == "agecomp_expected", fleet == "fleet1") |>
+  dplyr::select(year, age, fims_singleQ = expected) |>
+  dplyr::left_join(output_annualQ |>
+                      dplyr::filter(label == "agecomp_expected", fleet == "fleet1") |>
+                      dplyr::select(year, age, fims_annualQ = expected)) |>
+  dplyr::left_join(output_fixannualQ |>
+                    dplyr::filter(label == "agecomp_expected", fleet == "fleet1") |>
+                    dplyr::select(year, age, fims_fixannualQ = expected)) |>
+  dplyr::left_join(output_blockannualQ |>
+                  dplyr::filter(label == "agecomp_expected", fleet == "fleet1") |>
+                  dplyr::select(year, age, fims_blockannualQ = expected)) |>
+  dplyr::left_join(modfit$agedbase |>
+                     dplyr::filter(Fleet == 1) |>
+                     dplyr::select(year = Yr, age = Bin, ss3 = Exp)) |>
+  dplyr::left_join(modfit_fimslike$agedbase |>
+                     dplyr::filter(Fleet == 1) |>
+                     dplyr::select(year = Yr, age = Bin, ss3_fimslike = Exp)) |>
+  dplyr::left_join(fims_data |>
+                     dplyr::filter(type == "age_comp", fleet == "fleet1") |>
+                     dplyr::select(year = timing, age, obs = observed)) |>
+  tidyr::pivot_longer(cols = fims_singleQ:obs, names_to = "type", values_to = "prop")
+mods <- c("fims_fixannualQ", "fims_singleQ", "fims_annualQ", "fims_blockannualQ")
+for(i in 1:length(mods)){
+  ggplot2::ggplot(
+    fishery_prop |> 
+      dplyr::filter(type %in% c("obs", "ss3", mods[i])) |>
+      dplyr::mutate(ylow = 0,
+                    type = factor(type, levels = c("ss3", mods[i], "obs"))),
+    ggplot2::aes(x = as.numeric(age), ymax = prop, ymin = ylow, fill = type)
+  ) +
+  ggplot2::geom_ribbon(alpha = 0.1) +
+  ggplot2::geom_line(ggplot2::aes(y = prop, color = type)) +
+  ggplot2::scale_color_manual(values = cbPalette[c(1,3,7)]) + 
+  ggplot2::scale_fill_manual(values = cbPalette[c(1,3,7)]) +
+  ggplot2::labs(x = "Age", y = "Proportion", title = mods[i]) +
+  ggplot2::facet_wrap(~year)
+ggplot2::ggsave(paste0("figures/SWFSC-mackerel-fishagecomp_", mods[i], ".png"), width = 6.8, height = 5.25)
+}
 
 #------------------------------------------------------------------------
 # --------Fishing mortality (TBD)
@@ -977,7 +1131,10 @@ ggplot2::ggsave("figures/SWFSC-mackerel-naa.png", width = 6.8, height = 5.25)
 
 #------------------------------------------------------------------------
 #------Index fits (**)
+
 all_yrs <- expand.grid(year = c(2008:2021))
+
+# Natural scale
 index <- modfit$cpue |>
   dplyr::select(year = Yr, obs = Obs, ss3 = Exp)
 index <- dplyr::left_join(all_yrs, index) |>
@@ -998,14 +1155,60 @@ index |>
                                                "fims_singleQ", "fims_annualQ", "fims_blockannualQ", "obs"))) |>
   ggplot2::ggplot(ggplot2::aes(x = year)) +
   # ggplot2::geom_point(ggplot2::aes(y = obs), col = "black") +
-  ggplot2::geom_line(ggplot2::aes(y = value, color = type, group = type)) +
+  ggplot2::geom_line(ggplot2::aes(y = value, color = type, group = type, linewidth = type)) +
   ggplot2::geom_point(ggplot2::aes(y = value, color = type, group = type)) +
   ggplot2::theme_bw() +
   ggplot2::scale_color_manual(values = cbPalette) + 
+  ggplot2::scale_linewidth_manual(values = c("ss3" = 0.5, "ss3_fimslike" = 0.5,
+                                           "fims_fixannualQ" = 0.5,
+                                           "fims_singleQ" = 0.5,
+                                           "fims_annualQ" = 0.5,
+                                           "fims_blockannualQ" = 0.5,
+                                           "log_obs" = 0.75)) +
   ggplot2::theme(legend.position.inside = c(.9, .9)) +
   ggplot2::xlab("Year") +
   ggplot2::ylab("Survey biomass value (mt)")
 ggplot2::ggsave("figures/SWFSC-mackerel-surveyfit.png", width = 6.8, height = 5.25)
+
+# Log scale
+index <- modfit$cpue |>
+  dplyr::mutate(log_obs = log(Obs),
+                ss3 = log(Exp)) |>
+  dplyr::select(year = Yr, log_obs, ss3)
+index <- dplyr::left_join(all_yrs, index) |>
+  dplyr::left_join(modfit_fimslike$cpue |>
+              dplyr::mutate(log_obs = log(Obs),
+                            ss3_fimslike = log(Exp)) |>
+              dplyr::select(year = Yr, log_obs, ss3_fimslike)
+  )
+index$fims_singleQ <- FIMS::get_report(fit_constQ)[["log_index_expected"]][[1]] 
+index$fims_annualQ <- FIMS::get_report(fit_annualQ)[["log_index_expected"]][[1]] 
+index$fims_fixannualQ <- FIMS::get_report(fit_fixannualQ)[["log_index_expected"]][[1]]
+index$fims_blockannualQ <- FIMS::get_report(fit_blockannualQ)[["log_index_expected"]][[1]]
+# index$fims_custannualQ <- sd_report_cust$value[grepl("^index_expected$", names(sd_report$value))][1:14]
+index |>
+  tidyr::pivot_longer(names_to = "variable", cols = dplyr::matches("log_obs|ss3|fims")) |>
+  dplyr::group_by(variable) |>
+  dplyr::filter(!is.na(value)) |>
+  dplyr::ungroup() |>
+  dplyr::mutate(type = factor(variable, levels = c("ss3", "ss3_fimslike", "fims_fixannualQ",
+                                               "fims_singleQ", "fims_annualQ", "fims_blockannualQ", "log_obs"))) |>
+  ggplot2::ggplot(ggplot2::aes(x = year)) +
+  # ggplot2::geom_point(ggplot2::aes(y = obs), col = "black") +
+  ggplot2::geom_line(ggplot2::aes(y = value, color = type, group = type, linewidth = type)) +
+  ggplot2::geom_point(ggplot2::aes(y = value, color = type, group = type)) +
+  ggplot2::theme_bw() +
+  ggplot2::scale_color_manual(values = cbPalette) + 
+  ggplot2::scale_linewidth_manual(values = c("ss3" = 0.5, "ss3_fimslike" = 0.5,
+                                             "fims_fixannualQ" = 0.5,
+                                             "fims_singleQ" = 0.5,
+                                             "fims_annualQ" = 0.5,
+                                             "fims_blockannualQ" = 0.5,
+                                             "log_obs" = 0.75)) +
+  ggplot2::theme(legend.position.inside = c(.9, .9)) +
+  ggplot2::xlab("Year") +
+  ggplot2::ylab("Survey biomass value (mt)")
+ggplot2::ggsave("figures/SWFSC-mackerel-logsurveyfit.png", width = 6.8, height = 5.25)
 
 #------------------------------------------------------------------------
 #------Fishery selectivity (TBD)
