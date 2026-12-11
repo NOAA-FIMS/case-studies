@@ -44,6 +44,9 @@ To get the operational model to more closely match a FIMS model the following ch
 FIMS::clear()
 
 #--------------------------------------------------------
+# Set-up color palette
+cbPalette <- c("#000000", "#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7")
+
 # Import data copied+formatted from SS3 model files (fims_data)
 load("C:/Users/alex.jensen/Documents/GitHub/Mackerel-SA-2027_Update/Data/FIMS inputs/bench_data.RData")
 
@@ -68,8 +71,19 @@ rzero <- rzero + log(1000)
 M_value <- modfit$parameters |>
   dplyr::filter(Label == "NatM_Lorenzen_averageFem_GP_1") |>
   dplyr::pull(Value)
-init_naa <- exp(rzero) * exp(-(ages - 1) * M_value)
+LorM_values <- modfit$Natural_Mortality |>
+  dplyr::select(`0`:`8`) |>
+  dplyr::slice(1) |>
+  unlist() |>
+  unname()
+init_naa <- exp(rzero) * exp(-(ages - 1) * M_value) # init_naa based on biological parameterization
 init_naa[n_ages] <- init_naa[n_ages] / M_value # sum of infinite series
+init_naa_inf <- modfit$natage[which(modfit$natage$Era == "INIT" & modfit$natage$`Beg/Mid` == "B"),
+                              which(names(modfit$natage)=="0"):which(names(modfit$natage)=="8")] |> 
+  dplyr::slice(1) |>
+  unlist() |>
+  unname()
+init_naa_inf <- init_naa_inf * 1000 # init_naa based on benchmark model estimated values
 steep <- modfit$parameters |>
   dplyr::filter(Label == "SR_BH_steep") |>
   dplyr::pull(Value)
@@ -141,7 +155,7 @@ update_parameters <- update_parameters |>
     tibble::tibble(
       module_name = "Recruitment",
       label = c("log_devs"),
-      estimation_type = c("fixed_effects")
+      estimation_type = c("random_effects")
     ),
     by = c("module_name", "label")
   ) |>
@@ -150,7 +164,7 @@ update_parameters <- update_parameters |>
       module_name = "Recruitment",
       label = c("log_rzero", "log_sd"),
       value = c(rzero, log(sigmaR)),
-      estimation_type = c("constant", "constant") # estimate log_sd (for REs)
+      estimation_type = c("fixed_effects", "fixed_effects") # estimate log_sd (for REs)
     ),
     by = c("module_name", "label")
   ) |>
@@ -178,7 +192,7 @@ update_parameters <- update_parameters |>
       label = "logit_sel_at_age",
       age = ages,
       value = boot::logit(sel_survey_init),
-      estimation_type = c("fixed_effects", rep("constant", 8))
+      estimation_type = c("constant", rep("constant", 8))
     ),
     by = c("fleet", "label", "age")
   ) |>
@@ -188,7 +202,7 @@ update_parameters <- update_parameters |>
       label = "logit_sel_at_age",
       age = ages, 
       value = boot::logit(sel_fish_init),
-      estimation_type = c("fixed_effects", rep("constant", 8))
+      estimation_type = c("constant", rep("constant", 8))
        # benchmark estimates 4 parameters for ages 0-3
        # for age-specific selectivity, need to fix some age-specific selectivity=1
        # it just so happens that ages 1-3 tend to be similar and highest, so I fix to 1
@@ -206,7 +220,7 @@ update_parameters <- update_parameters |>
           module_name = "Fleet",
           fleet = "fleet1",
           label = "log_Fmort",
-          estimation_type = "constant",
+          estimation_type = "fixed_effects",
           value = log(value)
         ),
     by = c("module_name", "fleet", "label", "timing")
@@ -215,18 +229,22 @@ update_parameters <- update_parameters |>
     tibble::tibble(
       module_name = "Population",
       label = c("log_M"),
-      value = log(M_value),
+      age = ages,
+      value = log(LorM_values), # age-specific M from benchmark
+      # value = log(M_value), # single M across all ages and years
       estimation_type = "constant"
     ),
-    by = c("module_name", "label")
+    by = c("module_name", "label", "age")
   ) |>
   dplyr::rows_update( # set initial naa (estimated via 'fixed_effects') to values calculated from benchmark R0, M
     tibble::tibble(
       module_name = "Population",
       label = c("log_init_naa"),
       age = ages,
-      value = log(init_naa),
-      estimation_type = "fixed_effects"
+      # value = log(init_naa), # values based on biology
+      # estimation_type = "fixed_effects"
+      value = log(init_naa_inf),
+      estimation_type = "constant"
     ),
     by = c("module_name", "age", "label")
   ) 
@@ -246,7 +264,6 @@ fit_constQ <- update_parameters |>
 output_constQ <- FIMS::get_estimates(fit_constQ) |>
   dplyr::mutate(
     uncertainty_label = "se",
-    year = year_i + get_start_year(data_4_model) - 1,
     estimate = estimated
   )
 fit_constQ@sdreport$pdHess
@@ -292,7 +309,6 @@ fit_annualQ <- update_parameters_annualQ |> #issues observed with model fit
 output_annualQ <- FIMS::get_estimates(fit_annualQ) |>
   dplyr::mutate(
     uncertainty_label = "se",
-    year = year_i + get_start_year(data_4_model) - 1,
     estimate = estimated
   )
 fit_annualQ@sdreport$pdHess
@@ -317,15 +333,15 @@ Q_vals <- data.frame(Year = c(2008:2021)) |> # obtain survey Q estimated from SS
 
 # Alternative fixed time-varying Q parameterization
 update_parameters_fixannualQ <- update_parameters |>
-    dplyr::rows_update( # estimate log_rzero
-    tibble::tibble(
-      module_name = "Recruitment",
-      label = c("log_rzero"),
-      value = c(rzero),
-      estimation_type = c("fixed_effects") # estimate log_sd (for REs)
-    ),
-    by = c("module_name", "label")
-  ) |>
+  #   dplyr::rows_update( # estimate log_rzero
+  #   tibble::tibble(
+  #     module_name = "Recruitment",
+  #     label = c("log_rzero"),
+  #     value = c(rzero),
+  #     estimation_type = c("fixed_effects") # estimate log_sd (for REs)
+  #   ),
+  #   by = c("module_name", "label")
+  # ) |>
   dplyr::filter(!(module_name == "Fleet" & fleet == "survey1" & label == "log_q")) |>
   dplyr::bind_rows(log_annual_q) |>
   dplyr::rows_update( # fix annual Q values to SS3 estimates
@@ -348,7 +364,6 @@ fit_fixannualQ <- update_parameters_fixannualQ |> # some issues with high SEs
 output_fixannualQ <- FIMS::get_estimates(fit_fixannualQ) |>
   dplyr::mutate(
     uncertainty_label = "se",
-    year = year_i + get_start_year(data_4_model) - 1,
     estimate = estimated
   )
 fit_fixannualQ@sdreport$pdHess
@@ -427,7 +442,6 @@ fit_blockannualQ <- fit_fims(mapped_input, optimize = TRUE) # run model with new
 output_blockannualQ <- FIMS::get_estimates(fit_blockannualQ) |>
   dplyr::mutate(
     uncertainty_label = "se",
-    year = year_i + get_start_year(data_4_model) - 1,
     estimate = estimated
   )
 # dplyr::filter(output_blockannualQ, label == "log_q") |> as.data.frame() |> print()
@@ -604,9 +618,13 @@ ssbs <- modfit$timeseries |> # ss3
 ssbs |>
   dplyr::filter(Yr >= 2008, Yr <= 2021) |>
   tidyr::pivot_longer(names_to = "variable", cols = dplyr::matches("ss3|fims")) |>
-  ggplot2::ggplot(ggplot2::aes(x = Yr, y = value, group = variable, color = variable)) +
+  dplyr::mutate(type = factor(variable, levels = c("ss3", "ss3_fimslike", "fims_fixannualQ",
+                                               "fims_singleQ", "fims_annualQ", "fims_blockannualQ")),
+                value = ifelse(type %in% c("ss3", "ss3_fimslike"), value, value*2)) |> # Multiply FIMS SSB by 2 to match SS3
+  ggplot2::ggplot(ggplot2::aes(x = Yr, y = value, group = type, color = type)) +
   ggplot2::geom_point() +
   ggplot2::geom_line() +
+  ggplot2::scale_color_manual(values = cbPalette) + 
   ggplot2::ylab("Spawning biomass (mt)") +
   ggplot2::theme_bw() +
   ggplot2::xlab("year") +
@@ -780,23 +798,28 @@ age1plus <- age1plus_singleQ |>
 # Plot full time series of age-1+ biomass
 age1plus |>
   reshape2::melt(id.var = "year") |>
-  ggplot2::ggplot(ggplot2::aes(x = year, y = value, group = variable, color = variable)) +
+  dplyr::mutate(type = factor(variable, levels = c("ss3", "ss3_fimslike", "fims_fixannualQ",
+                                               "fims_singleQ", "fims_annualQ", "fims_blockannualQ"))) |>
+  ggplot2::ggplot(ggplot2::aes(x = year, y = value, group = type, color = type)) +
   ggplot2::geom_point() +
   ggplot2::geom_line() +
+  ggplot2::scale_color_manual(values = cbPalette) + 
   ggplot2::ylab("Age-1+ biomass (mt)") +
   ggplot2::theme_bw() +
   ggplot2::theme(legend.position.inside = c(.9, .9))
-
 ggplot2::ggsave("figures/SWFSC-mackerel-age1plusbio.png", width = 6.8, height = 5.25)
 
 #Zoomed in time series of age-1+
 age1plus |>
   reshape2::melt(id.var = "year") |>
+  dplyr::mutate(type = factor(variable, levels = c("ss3", "ss3_fimslike", "fims_fixannualQ",
+                                               "fims_singleQ", "fims_annualQ", "fims_blockannualQ"))) |>
   dplyr::filter(year >= 2010) |>
-  ggplot2::ggplot(ggplot2::aes(x = year, y = value, group = variable, color = variable)) +
+  ggplot2::ggplot(ggplot2::aes(x = year, y = value, group = type, color = type)) +
   ggplot2::geom_point() +
   ggplot2::geom_line() +
   ggplot2::theme_bw() +
+  ggplot2::scale_color_manual(values = cbPalette) + 
   ggplot2::ylab("Age-1+ biomass (mt)") +
   ggplot2::theme(legend.position.inside = c(.9, .9))
 ggplot2::ggsave(
@@ -824,10 +847,13 @@ recs <- modfit$timeseries |>
 recs |>
   dplyr::filter(Yr >= 2008, Yr <= 2022) |>
   reshape2::melt(id.var = "Yr") |>
-  ggplot2::ggplot(ggplot2::aes(x = Yr, y = value, group = variable, color = variable)) +
+  dplyr::mutate(type = factor(variable, levels = c("ss3", "ss3_fimslike", "fims_fixannualQ",
+                                               "fims_singleQ", "fims_annualQ", "fims_blockannualQ"))) |>
+  ggplot2::ggplot(ggplot2::aes(x = Yr, y = value, group = type, color = type)) +
   ggplot2::theme_bw() +
   ggplot2::geom_point() +
   ggplot2::geom_line() +
+  ggplot2::scale_color_manual(values = cbPalette) + 
   ggplot2::theme(legend.position.inside = c(.9, .9)) +
   ggplot2::ylab("Recruits (x1000)")
 ggplot2::ggsave("figures/SWFSC-mackerel-recruitment.png", width = 6.8, height = 5.25)
@@ -913,13 +939,15 @@ naa <- modfit$natage |> # append SS3-estimated naa for years 2007-2022
   # tidyr::pivot_longer(cols = ss3:fims_custannualQ, names_to = "type", values_to = "NAA")
 
 ggplot2::ggplot(
-  naa,
+  naa |> dplyr::mutate(type = factor(type, levels = c("ss3", "ss3_fimslike", "fims_fixannualQ",
+                                               "fims_singleQ", "fims_annualQ", "fims_blockannualQ"))),
   ggplot2::aes(x = as.numeric(age), y = NAA, color = type, group = interaction(type))
 ) +
   ggplot2::geom_point() +
   ggplot2::geom_line() +
   ggplot2::scale_linewidth_manual(values=c(1,0.25))+
   ggplot2::scale_linetype_manual(values=c(1,2))+
+  ggplot2::scale_color_manual(values = cbPalette) + 
   ggplot2::facet_wrap(~year, scales = "free_y")
 ggplot2::ggsave("figures/SWFSC-mackerel-naa.png", width = 6.8, height = 5.25)
 
@@ -966,11 +994,14 @@ index |>
   dplyr::group_by(variable) |>
   dplyr::filter(!is.na(value)) |>
   dplyr::ungroup() |>
+  dplyr::mutate(type = factor(variable, levels = c("ss3", "ss3_fimslike", "fims_fixannualQ",
+                                               "fims_singleQ", "fims_annualQ", "fims_blockannualQ", "obs"))) |>
   ggplot2::ggplot(ggplot2::aes(x = year)) +
   # ggplot2::geom_point(ggplot2::aes(y = obs), col = "black") +
-  ggplot2::geom_line(ggplot2::aes(y = value, color = variable, group = variable)) +
-  ggplot2::geom_point(ggplot2::aes(y = value, color = variable, group = variable)) +
+  ggplot2::geom_line(ggplot2::aes(y = value, color = type, group = type)) +
+  ggplot2::geom_point(ggplot2::aes(y = value, color = type, group = type)) +
   ggplot2::theme_bw() +
+  ggplot2::scale_color_manual(values = cbPalette) + 
   ggplot2::theme(legend.position.inside = c(.9, .9)) +
   ggplot2::xlab("Year") +
   ggplot2::ylab("Survey biomass value (mt)")
@@ -1089,10 +1120,13 @@ surv_q |>
     dplyr::group_by(type) |>
   dplyr::filter(!is.na(Catchability)) |>
   dplyr::ungroup() |>
+  dplyr::mutate(type = factor(type, levels = c("ss3", "ss3_fimslike", "fims_fixannualQ",
+                                               "fims_singleQ", "fims_annualQ", "fims_blockannualQ"))) |>
   ggplot2::ggplot(ggplot2::aes(x = Year, y = Catchability, group = type, color = type)) +
   ggplot2::theme_bw() +
   ggplot2::geom_point() +
   ggplot2::geom_line() +
+  ggplot2::scale_color_manual(values = cbPalette) + 
   ggplot2::theme(legend.position.inside = c(.9, .9))
 ggplot2::ggsave("figures/SWFSC-mackerel-survcatchability.png", width = 6.8, height = 5.25)
 ```
@@ -1182,7 +1216,7 @@ Output:
 * Include estimated SRR log_sd (when log_devs are estimated using random_effects)
 
 ## Still to do:
-* Implement Matt's new implementation of block/mapping w/in fit_fims()
+* Implement Matt's new implementation of block/mapping w/in fit_fims() - DONE
   * See https://github.com/NOAA-FIMS/FIMS/commit/57b45395af8c91c827b576fc53852965871c42ab
     * https://github.com/NOAA-FIMS/FIMS/pull/1706 
   * This new implementation should allow for fit_fims() to run on custom mapped object, and then use same get_estimates() on the model fit
@@ -1193,6 +1227,13 @@ Output:
     * Nothing - it's actually fine
     * Incorrect manual calculations of SmryBio
     * Incorrect maturity curve specified somewhere
+  * Possible tweaks/exploratory model runs:
+    * Test out FIMS configurations in SS3
+      * E.g., try running SS3 with similar fishery selectivity specification, to see if similar trends are obtained with similar model constraints
+    * De-emphasize model fit to fishery selectivity and increase fit to survey selectivity
+      * E.g., decrease fishery agecomp weighting, add more fishery selectivity flexibility
+    * Explore space for increased model flexibility
+      * E.g., w/ fixed Q, could I now estimate log_rzero and log_init_naa
 * Finish diagnostic plots
   * E.g., survey selectivity, fishery selectivity, rec_devs, total biomass
 * Get closer match between SS3 and FIMS
@@ -1246,6 +1287,7 @@ Output:
 * Time-varying age-based selectivity (for fleet1)
 * Time-varying catchability (for survey1)
 * Prior specification (e.g., informed estimation of catchability, M)
+* Age-specific maturity
 
 ```{r}
 #| label: clear
