@@ -44,6 +44,10 @@ To get the operational model to more closely match a FIMS model the following ch
 FIMS::clear()
 
 #--------------------------------------------------------
+# Set-up time varying conditions
+tv_fishsel <- TRUE
+
+#--------------------------------------------------------
 # Set-up color palette
 # cbPalette <- c("#000000", "#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7")
 cbPalette <- c("#A63603", "#E6550D", "#08306B", "#08519C","#2171B5","#6BAED6", "#88419D")
@@ -116,20 +120,39 @@ sel_fish_init <- ifelse(sel_fish_init > 1, 0.9999, sel_fish_init); print(sel_fis
 parameters <- FIMS::setup_default_parameters(data = data_4_model) 
 
 # Move to age-specific selectivity
+  # Time-invariant survey selectivity
 new_survey_sel <- FIMS::setup_default_Selectivity(
   data = data_4_model,
   fleet = "survey1",
   module_type = "AgeSpecific"
-)
+); print(new_survey_sel)
+  # Time-invariant fishery selectivity
 new_fish_sel <- FIMS::setup_default_Selectivity(
   data = data_4_model,
   fleet = "fleet1",
   module_type = "AgeSpecific"
-)
-print(new_survey_sel); print(new_fish_sel)
-update_parameters <- parameters |>
-  dplyr::filter(module_name != "Selectivity") |>
-  dplyr::bind_rows(new_survey_sel, new_fish_sel)
+); print(new_fish_sel)
+  # Time-varying fishery selectivity
+new_fish_sel_tv <- new_fish_sel |> 
+  dplyr::slice(rep(ages+1, length(years))) |>
+  dplyr::mutate(
+    timing = rep(years, each = n_ages),
+    estimation_type = dplyr::if_else(
+      age == 0, "fixed_effects", "constant"
+    )
+  )
+
+if(tv_fishsel == FALSE){
+  # Time-invariant selectivity update_parameters
+  update_parameters <- parameters |>
+    dplyr::filter(module_name != "Selectivity") |>
+    dplyr::bind_rows(new_survey_sel, new_fish_sel)
+} else if(tv_fishsel == TRUE){
+  # Time-varying selectivity update_parameters
+  update_parameters <- parameters |>
+    dplyr::filter(module_name != "Selectivity") |>
+    dplyr::bind_rows(new_survey_sel, new_fish_sel_tv)
+}
 
 # Look at updated default selectivity parameters
 update_parameters |>
@@ -197,7 +220,7 @@ update_parameters <- update_parameters |>
     ),
     by = c("fleet", "label", "age")
   ) |>
-  dplyr::rows_update( # Specify fleet1 age-specific selectivity parameters (est. 1 param - time-invariant)
+    dplyr::rows_update( # Specify fleet1 age-specific selectivity parameters (est. 1 param for eachyear)
     tibble::tibble(
       fleet = "fleet1",
       label = "logit_sel_at_age",
@@ -1164,7 +1187,7 @@ index |>
                                            "fims_singleQ" = 0.5,
                                            "fims_annualQ" = 0.5,
                                            "fims_blockannualQ" = 0.5,
-                                           "log_obs" = 0.75)) +
+                                           "obs" = 0.75)) +
   ggplot2::theme(legend.position.inside = c(.9, .9)) +
   ggplot2::xlab("Year") +
   ggplot2::ylab("Survey biomass value (mt)")
@@ -1347,6 +1370,7 @@ ggplot2::ggsave("figures/SWFSC-mackerel-survcatchability.png", width = 6.8, heig
 
 years_surv <- c(2008, 2012:2019, 2021)
 
+if(tv_fishsel == FALSE){
 #ss3
 parm_ss3 <- data.frame(Type = "Parameters", # ss3 parameters
                        Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", "FishAge0Sel",
@@ -1544,7 +1568,205 @@ smry <- cbind(ss3_smry,
 
 knitr::kable(smry)
 write.csv(smry, "figures/SWFSC-mackerel-smrycomparison.csv", row.names = FALSE)
+} else if(tv_fishsel == TRUE){
+  #ss3
+parm_ss3 <- data.frame(Type = "Parameters", # ss3 parameters
+                       Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", rep("FishAge0Sel", length(years)),
+                                     paste0("Q", years_surv)),
+                       ss3=round(c(modfit$parameters$Value[which(rownames(modfit$parameters) == "NatM_Lorenzen_averageFem_GP_1")],
+                                   modfit$parameters$Value[which(rownames(modfit$parameters) == "SR_LN(R0)")], 
+                                   modfit$parameters$Value[which(rownames(modfit$parameters) == "SR_BH_steep")], 
+                                   modfit$parameters$Value[which(rownames(modfit$parameters) == "SR_sigmaR")],
+                                   modfit$ageselex$`0`[which(modfit$ageselex$Label == "2005_2Asel")],
+                                   sel_fish_init[1],
+                                   modfit$cpue |> dplyr::select(Calc_Q) |> dplyr::pull()), 3))
+parm_ss3$ss3[parm_ss3$Component == "SR_LN(R0)"] <- parm_ss3$ss3[parm_ss3$Component == "SR_LN(R0)"] + log(1000) # adjust equil. recr. to match fims units
+bio_ss3 <- data.frame(Type = "Summary biomass",
+                      Component = c("2019", "2020", "2021", "2022"),
+                      ss3 = age1plus |> dplyr::filter(year %in% c(2019:2022)) |> dplyr::pull(ss3))
+like_ss3 <- data.frame(Type = "Likelihood",
+                       Component = c("TOTAL", "Catch", "Survey", "Age_comp_Survey", "Age_comp_Fishery"),
+                       ss3 = c(modfit$likelihoods_used$values[which(rownames(modfit$likelihoods_used) == "TOTAL")],
+                               modfit$likelihoods_by_fleet$ALL[which(modfit$likelihoods_by_fleet$Label == "Catch_like")],
+                               modfit$likelihoods_by_fleet$ALL[which(modfit$likelihoods_by_fleet$Label == "Surv_like")],
+                               modfit$likelihoods_by_fleet$FISHERY[which(modfit$likelihoods_by_fleet$Label == "Age_like")],
+                               modfit$likelihoods_by_fleet$AT[which(modfit$likelihoods_by_fleet$Label == "Age_like")]))
+ss3_smry <- rbind(like_ss3, parm_ss3, bio_ss3)
 
+#ss3_fimslike
+parm_ss3_fimslike <- data.frame(Type = "Parameters", # ss3_fimslike parameters
+                       Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", "FishAge0Sel",
+                                     paste0("Q", years_surv)),
+                       ss3_fimslike=round(c(modfit_fimslike$parameters$Value[which(rownames(modfit_fimslike$parameters) == "NatM_Lorenzen_averageFem_GP_1")],
+                                   modfit_fimslike$parameters$Value[which(rownames(modfit_fimslike$parameters) == "SR_LN(R0)")], 
+                                   modfit_fimslike$parameters$Value[which(rownames(modfit_fimslike$parameters) == "SR_BH_steep")], 
+                                   modfit_fimslike$parameters$Value[which(rownames(modfit_fimslike$parameters) == "SR_sigmaR")],
+                                   modfit_fimslike$ageselex$`0`[which(modfit_fimslike$ageselex$Label == "2005_2Asel")],
+                                   sel_fish_init[1],
+                                   modfit_fimslike$cpue |> dplyr::select(Calc_Q) |> dplyr::pull()), 3))
+parm_ss3_fimslike$ss3_fimslike[parm_ss3_fimslike$Component == "SR_LN(R0)"] <- parm_ss3_fimslike$ss3_fimslike[parm_ss3_fimslike$Component == "SR_LN(R0)"] + log(1000) # adjust equil. recr. to match fims units
+bio_ss3_fimslike <- data.frame(Type = "Summary biomass",
+                      Component = c("2019", "2020", "2021", "2022"),
+                      ss3_fimslike = age1plus |> dplyr::filter(year %in% c(2019:2022)) |> dplyr::pull(ss3_fimslike))
+like_ss3_fimslike <- data.frame(Type = "Likelihood",
+                       Component = c("TOTAL", "Catch", "Survey", "Age_comp_Survey", "Age_comp_Fishery"),
+                       ss3_fimslike = c(modfit_fimslike$likelihoods_used$values[which(rownames(modfit_fimslike$likelihoods_used) == "TOTAL")],
+                               modfit_fimslike$likelihoods_by_fleet$ALL[which(modfit_fimslike$likelihoods_by_fleet$Label == "Catch_like")],
+                               modfit_fimslike$likelihoods_by_fleet$ALL[which(modfit_fimslike$likelihoods_by_fleet$Label == "Surv_like")],
+                               modfit_fimslike$likelihoods_by_fleet$FISHERY[which(modfit_fimslike$likelihoods_by_fleet$Label == "Age_like")],
+                               modfit_fimslike$likelihoods_by_fleet$AT[which(modfit_fimslike$likelihoods_by_fleet$Label == "Age_like")]))
+ss3_fimslike_smry <- rbind(like_ss3_fimslike, parm_ss3_fimslike, bio_ss3_fimslike)
+
+#fims_singleQ
+fims_M <- output_constQ |> dplyr::filter(label == "log_M", age == 4, year == 2008) |> dplyr::pull(estimate) |> exp() |> round(3)
+fims_lnR0 <- output_constQ |> dplyr::filter(label == "log_rzero") |> dplyr::pull(estimate) |> round(3)
+fims_steep <- output_constQ |> dplyr::filter(label == "logit_steep") |> dplyr::pull(estimate) |> boot::inv.logit() |> round(3)
+fims_sigmaR <- output_constQ |> dplyr::filter(label == "log_sd") |> dplyr::pull(estimate) |> exp() |> round(3)
+fims_survsel0 <- output_constQ |> dplyr::filter(label == "logit_sel_at_age", fleet == "survey1", age == 0) |> 
+  dplyr::pull(estimate) |> boot::inv.logit() |> round(3)
+fims_fishsel0 <- output_constQ |> dplyr::filter(label == "logit_sel_at_age", fleet == "fleet1", age == 0) |> 
+  dplyr::pull(estimate) |> boot::inv.logit() |> round(3)
+fims_q <- output_constQ |> dplyr::filter(label == "log_q", fleet == "survey1") |> dplyr::pull(estimate) |> exp() |> round(3)
+
+parm_fims <- data.frame(Type = "Parameters",
+                        Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", "FishAge0Sel",
+                                      paste0("Q", years_surv)),
+                        fims_singleQ = c(fims_M, fims_lnR0, fims_steep, fims_sigmaR, fims_survsel0, fims_fishsel0,
+                                         rep(fims_q, length(years_surv))))
+bio_fims <- data.frame(Type = "Summary biomass",
+                        Component = c("2019", "2020", "2021", "2022"),
+                        fims_singleQ = age1plus_singleQ |> dplyr::filter(year %in% c(2019:2022)) |> dplyr::pull(fims_singleQ))
+like_fims <- data.frame(Type = "Likelihood",
+                        Component = c("TOTAL", "Catch", "Survey", "Age_comp_Survey", "Age_comp_Fishery"),
+                        fims_singleQ = c(NA,
+                                         output_constQ |> dplyr::filter(label == "catch_expected", fleet == "fleet1") |>
+                                           dplyr::pull(likelihood) |> sum(),
+                                         output_constQ |> dplyr::filter(label == "index_expected", fleet == "survey1") |>
+                                           dplyr::pull(likelihood) |> sum(),
+                                         output_constQ |> dplyr::filter(label == "agecomp_expected", fleet == "survey1", age == 0) |>
+                                           dplyr::pull(likelihood) |> sum(),
+                                         output_constQ |> dplyr::filter(label == "agecomp_expected", fleet == "fleet1", age == 0) |>
+                                           dplyr::pull(likelihood) |> sum()))
+fims_smry_singleQ <- rbind(like_fims, parm_fims, bio_fims)
+rm(fims_M, fims_lnR0, fims_steep, fims_sigmaR, fims_survsel0, fims_fishsel0, fims_q,
+   parm_fims, bio_fims, like_fims)
+
+#fims_annualQ
+fims_M <- output_annualQ |> dplyr::filter(label == "log_M", age == 4, year == 2008) |> dplyr::pull(estimate) |> exp() |> round(3)
+fims_lnR0 <- output_annualQ |> dplyr::filter(label == "log_rzero") |> dplyr::pull(estimate) |> round(3)
+fims_steep <- output_annualQ |> dplyr::filter(label == "logit_steep") |> dplyr::pull(estimate) |> boot::inv.logit() |> round(3)
+fims_sigmaR <- output_annualQ |> dplyr::filter(label == "log_sd") |> dplyr::pull(estimate) |> exp() |> round(3)
+fims_survsel0 <- output_annualQ |> dplyr::filter(label == "logit_sel_at_age", fleet == "survey1", age == 0) |> 
+  dplyr::pull(estimate) |> boot::inv.logit() |> round(3)
+fims_fishsel0 <- output_annualQ |> dplyr::filter(label == "logit_sel_at_age", fleet == "fleet1", age == 0) |> 
+  dplyr::pull(estimate) |> boot::inv.logit() |> round(3)
+fims_q <- output_annualQ |> dplyr::filter(label == "log_q", fleet == "survey1") |> dplyr::pull(estimate) |> exp() |> round(3)
+fims_q <- fims_q[which(years %in% years_surv)]
+
+parm_fims <- data.frame(Type = "Parameters",
+                        Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", "FishAge0Sel",
+                                      paste0("Q", years_surv)),
+                        fims_annualQ = c(fims_M, fims_lnR0, fims_steep, fims_sigmaR, fims_survsel0, fims_fishsel0,
+                                         fims_q))
+bio_fims <- data.frame(Type = "Summary biomass",
+                        Component = c("2019", "2020", "2021", "2022"),
+                        fims_annualQ = age1plus_annualQ |> dplyr::filter(year %in% c(2019:2022)) |> dplyr::pull(fims_annualQ))
+like_fims <- data.frame(Type = "Likelihood",
+                        Component = c("TOTAL", "Catch", "Survey", "Age_comp_Survey", "Age_comp_Fishery"),
+                        fims_annualQ = c(NA,
+                                         output_annualQ |> dplyr::filter(label == "catch_expected", fleet == "fleet1") |>
+                                           dplyr::pull(likelihood) |> sum(),
+                                         output_annualQ |> dplyr::filter(label == "index_expected", fleet == "survey1") |>
+                                           dplyr::pull(likelihood) |> sum(),
+                                         output_annualQ |> dplyr::filter(label == "agecomp_expected", fleet == "survey1", age == 0) |>
+                                           dplyr::pull(likelihood) |> sum(),
+                                         output_annualQ |> dplyr::filter(label == "agecomp_expected", fleet == "fleet1", age == 0) |>
+                                           dplyr::pull(likelihood) |> sum()))
+fims_smry_annualQ <- rbind(like_fims, parm_fims, bio_fims)
+rm(fims_M, fims_lnR0, fims_steep, fims_sigmaR, fims_survsel0, fims_fishsel0, fims_q,
+   parm_fims, bio_fims, like_fims)
+
+#fims_fixannualQ
+fims_M <- output_fixannualQ |> dplyr::filter(label == "log_M", age == 4, year == 2008) |> dplyr::pull(estimate) |> exp() |> round(3)
+fims_lnR0 <- output_fixannualQ |> dplyr::filter(label == "log_rzero") |> dplyr::pull(estimate) |> round(3)
+fims_steep <- output_fixannualQ |> dplyr::filter(label == "logit_steep") |> dplyr::pull(estimate) |> boot::inv.logit() |> round(3)
+fims_sigmaR <- output_fixannualQ |> dplyr::filter(label == "log_sd") |> dplyr::pull(estimate) |> exp() |> round(3)
+fims_survsel0 <- output_fixannualQ |> dplyr::filter(label == "logit_sel_at_age", fleet == "survey1", age == 0) |> 
+  dplyr::pull(estimate) |> boot::inv.logit() |> round(3)
+fims_fishsel0 <- output_fixannualQ |> dplyr::filter(label == "logit_sel_at_age", fleet == "fleet1", age == 0) |> 
+  dplyr::pull(estimate) |> boot::inv.logit() |> round(3)
+fims_q <- output_fixannualQ |> dplyr::filter(label == "log_q", fleet == "survey1") |> dplyr::pull(estimate) |> exp() |> round(3)
+fims_q <- fims_q[which(years %in% years_surv)]
+
+parm_fims <- data.frame(Type = "Parameters",
+                        Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", "FishAge0Sel",
+                                      paste0("Q", years_surv)),
+                        fims_fixannualQ = c(fims_M, fims_lnR0, fims_steep, fims_sigmaR, fims_survsel0, fims_fishsel0,
+                                         fims_q))
+bio_fims <- data.frame(Type = "Summary biomass",
+                        Component = c("2019", "2020", "2021", "2022"),
+                        fims_fixannualQ = age1plus_fixannualQ |> dplyr::filter(year %in% c(2019:2022)) |> dplyr::pull(fims_fixannualQ))
+like_fims <- data.frame(Type = "Likelihood",
+                        Component = c("TOTAL", "Catch", "Survey", "Age_comp_Survey", "Age_comp_Fishery"),
+                        fims_fixannualQ = c(NA,
+                                         output_fixannualQ |> dplyr::filter(label == "catch_expected", fleet == "fleet1") |>
+                                           dplyr::pull(likelihood) |> sum(),
+                                         output_fixannualQ |> dplyr::filter(label == "index_expected", fleet == "survey1") |>
+                                           dplyr::pull(likelihood) |> sum(),
+                                         output_fixannualQ |> dplyr::filter(label == "agecomp_expected", fleet == "survey1", age == 0) |>
+                                           dplyr::pull(likelihood) |> sum(),
+                                         output_fixannualQ |> dplyr::filter(label == "agecomp_expected", fleet == "fleet1", age == 0) |>
+                                           dplyr::pull(likelihood) |> sum()))
+fims_smry_fixannualQ <- rbind(like_fims, parm_fims, bio_fims)
+rm(fims_M, fims_lnR0, fims_steep, fims_sigmaR, fims_survsel0, fims_fishsel0, fims_q,
+   parm_fims, bio_fims, like_fims)
+
+#fims_blockannualQ
+fims_M <- output_blockannualQ |> dplyr::filter(label == "log_M", age == 4, year == 2008) |> dplyr::pull(estimate) |> exp() |> round(3)
+fims_lnR0 <- output_blockannualQ |> dplyr::filter(label == "log_rzero") |> dplyr::pull(estimate) |> round(3)
+fims_steep <- output_blockannualQ |> dplyr::filter(label == "logit_steep") |> dplyr::pull(estimate) |> boot::inv.logit() |> round(3)
+fims_sigmaR <- output_blockannualQ |> dplyr::filter(label == "log_sd") |> dplyr::pull(estimate) |> exp() |> round(3)
+fims_survsel0 <- output_blockannualQ |> dplyr::filter(label == "logit_sel_at_age", fleet == "survey1", age == 0) |> 
+  dplyr::pull(estimate) |> boot::inv.logit() |> round(3)
+fims_fishsel0 <- output_blockannualQ |> dplyr::filter(label == "logit_sel_at_age", fleet == "fleet1", age == 0) |> 
+  dplyr::pull(estimate) |> boot::inv.logit() |> round(3)
+fims_q <- output_blockannualQ |> dplyr::filter(label == "log_q", fleet == "survey1") |> dplyr::pull(estimate) |> exp() |> round(3)
+fims_q <- fims_q[which(years %in% years_surv)]
+
+parm_fims <- data.frame(Type = "Parameters",
+                        Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", "FishAge0Sel",
+                                      paste0("Q", years_surv)),
+                        fims_blockannualQ = c(fims_M, fims_lnR0, fims_steep, fims_sigmaR, fims_survsel0, fims_fishsel0,
+                                         fims_q))
+bio_fims <- data.frame(Type = "Summary biomass",
+                        Component = c("2019", "2020", "2021", "2022"),
+                        fims_blockannualQ = age1plus_blockannualQ |> dplyr::filter(year %in% c(2019:2022)) |> dplyr::pull(fims_blockannualQ))
+like_fims <- data.frame(Type = "Likelihood",
+                        Component = c("TOTAL", "Catch", "Survey", "Age_comp_Survey", "Age_comp_Fishery"),
+                        fims_blockannualQ = c(NA,
+                                         output_blockannualQ |> dplyr::filter(label == "catch_expected", fleet == "fleet1") |>
+                                           dplyr::pull(likelihood) |> sum(),
+                                         output_blockannualQ |> dplyr::filter(label == "index_expected", fleet == "survey1") |>
+                                           dplyr::pull(likelihood) |> sum(),
+                                         output_blockannualQ |> dplyr::filter(label == "agecomp_expected", fleet == "survey1", age == 0) |>
+                                           dplyr::pull(likelihood) |> sum(),
+                                         output_blockannualQ |> dplyr::filter(label == "agecomp_expected", fleet == "fleet1", age == 0) |>
+                                           dplyr::pull(likelihood) |> sum()))
+fims_smry_blockannualQ <- rbind(like_fims, parm_fims, bio_fims)
+rm(fims_M, fims_lnR0, fims_steep, fims_sigmaR, fims_survsel0, fims_fishsel0, fims_q,
+   parm_fims, bio_fims, like_fims)
+
+
+smry <- cbind(ss3_smry,
+              ss3_fimslike_smry |> dplyr::select(ss3_fimslike),
+              fims_smry_singleQ |> dplyr::select(fims_singleQ), 
+              fims_smry_annualQ |> dplyr::select(fims_annualQ), 
+              fims_smry_fixannualQ |> dplyr::select(fims_fixannualQ),
+              fims_smry_blockannualQ |> dplyr::select(fims_blockannualQ))
+
+knitr::kable(smry)
+write.csv(smry, "figures/SWFSC-mackerel-smrycomparison.csv", row.names = FALSE)
+}
 ```
 
 ## What was your experience using FIMS? What could we do to improve usability?
