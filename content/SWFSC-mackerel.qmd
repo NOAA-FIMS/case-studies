@@ -45,7 +45,7 @@ FIMS::clear()
 
 #--------------------------------------------------------
 # Set-up time varying conditions
-tv_fishsel <- TRUE
+tv_fishsel <- FALSE
 
 #--------------------------------------------------------
 # Set-up color palette
@@ -1382,7 +1382,7 @@ parm_ss3 <- data.frame(Type = "Parameters", # ss3 parameters
                                    modfit$ageselex$`0`[which(modfit$ageselex$Label == "2005_2Asel")],
                                    sel_fish_init[1],
                                    modfit$cpue |> dplyr::select(Calc_Q) |> dplyr::pull()), 3))
-parm_ss3$ss3[parm_ss3$Component == "SR_LN(R0)"] <- parm_ss3$ss3[parm_ss3$Component == "SR_LN(R0)"] + log(1000) # adjust equil. recr. to match fims units
+parm_ss3$ss3[parm_ss3$Component == "ln(R0)"] <- parm_ss3$ss3[parm_ss3$Component == "ln(R0)"] + log(1000) # adjust equil. recr. to match fims units
 bio_ss3 <- data.frame(Type = "Summary biomass",
                       Component = c("2019", "2020", "2021", "2022"),
                       ss3 = age1plus |> dplyr::filter(year %in% c(2019:2022)) |> dplyr::pull(ss3))
@@ -1571,16 +1571,16 @@ write.csv(smry, "figures/SWFSC-mackerel-smrycomparison.csv", row.names = FALSE)
 } else if(tv_fishsel == TRUE){
   #ss3
 parm_ss3 <- data.frame(Type = "Parameters", # ss3 parameters
-                       Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", rep("FishAge0Sel", length(years)),
+                       Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", paste0("FishAge0Sel", years),
                                      paste0("Q", years_surv)),
                        ss3=round(c(modfit$parameters$Value[which(rownames(modfit$parameters) == "NatM_Lorenzen_averageFem_GP_1")],
                                    modfit$parameters$Value[which(rownames(modfit$parameters) == "SR_LN(R0)")], 
                                    modfit$parameters$Value[which(rownames(modfit$parameters) == "SR_BH_steep")], 
                                    modfit$parameters$Value[which(rownames(modfit$parameters) == "SR_sigmaR")],
                                    modfit$ageselex$`0`[which(modfit$ageselex$Label == "2005_2Asel")],
-                                   sel_fish_init[1],
+                                   modfit$ageselex$`0`[which(modfit$ageselex$Label %in% paste0(years, "_1Asel"))],
                                    modfit$cpue |> dplyr::select(Calc_Q) |> dplyr::pull()), 3))
-parm_ss3$ss3[parm_ss3$Component == "SR_LN(R0)"] <- parm_ss3$ss3[parm_ss3$Component == "SR_LN(R0)"] + log(1000) # adjust equil. recr. to match fims units
+parm_ss3$ss3[parm_ss3$Component == "ln(R0)"] <- parm_ss3$ss3[parm_ss3$Component == "ln(R0)"] + log(1000) # adjust equil. recr. to match fims units
 bio_ss3 <- data.frame(Type = "Summary biomass",
                       Component = c("2019", "2020", "2021", "2022"),
                       ss3 = age1plus |> dplyr::filter(year %in% c(2019:2022)) |> dplyr::pull(ss3))
@@ -1595,16 +1595,16 @@ ss3_smry <- rbind(like_ss3, parm_ss3, bio_ss3)
 
 #ss3_fimslike
 parm_ss3_fimslike <- data.frame(Type = "Parameters", # ss3_fimslike parameters
-                       Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", "FishAge0Sel",
+                       Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", rep("FishAge0Sel", length(years)),
                                      paste0("Q", years_surv)),
                        ss3_fimslike=round(c(modfit_fimslike$parameters$Value[which(rownames(modfit_fimslike$parameters) == "NatM_Lorenzen_averageFem_GP_1")],
                                    modfit_fimslike$parameters$Value[which(rownames(modfit_fimslike$parameters) == "SR_LN(R0)")], 
                                    modfit_fimslike$parameters$Value[which(rownames(modfit_fimslike$parameters) == "SR_BH_steep")], 
                                    modfit_fimslike$parameters$Value[which(rownames(modfit_fimslike$parameters) == "SR_sigmaR")],
                                    modfit_fimslike$ageselex$`0`[which(modfit_fimslike$ageselex$Label == "2005_2Asel")],
-                                   sel_fish_init[1],
+                                   rep(modfit_fimslike$ageselex$`0`[which(modfit_fimslike$ageselex$Label == "2005_1Asel")], length(years)),
                                    modfit_fimslike$cpue |> dplyr::select(Calc_Q) |> dplyr::pull()), 3))
-parm_ss3_fimslike$ss3_fimslike[parm_ss3_fimslike$Component == "SR_LN(R0)"] <- parm_ss3_fimslike$ss3_fimslike[parm_ss3_fimslike$Component == "SR_LN(R0)"] + log(1000) # adjust equil. recr. to match fims units
+parm_ss3_fimslike$ss3_fimslike[parm_ss3_fimslike$Component == "ln(R0)"] <- parm_ss3_fimslike$ss3_fimslike[parm_ss3_fimslike$Component == "ln(R0)"] + log(1000) # adjust equil. recr. to match fims units
 bio_ss3_fimslike <- data.frame(Type = "Summary biomass",
                       Component = c("2019", "2020", "2021", "2022"),
                       ss3_fimslike = age1plus |> dplyr::filter(year %in% c(2019:2022)) |> dplyr::pull(ss3_fimslike))
@@ -1629,7 +1629,8 @@ fims_fishsel0 <- output_constQ |> dplyr::filter(label == "logit_sel_at_age", fle
 fims_q <- output_constQ |> dplyr::filter(label == "log_q", fleet == "survey1") |> dplyr::pull(estimate) |> exp() |> round(3)
 
 parm_fims <- data.frame(Type = "Parameters",
-                        Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", "FishAge0Sel",
+                        Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", 
+                                      paste0("FishAge0Sel", years),
                                       paste0("Q", years_surv)),
                         fims_singleQ = c(fims_M, fims_lnR0, fims_steep, fims_sigmaR, fims_survsel0, fims_fishsel0,
                                          rep(fims_q, length(years_surv))))
@@ -1664,7 +1665,8 @@ fims_q <- output_annualQ |> dplyr::filter(label == "log_q", fleet == "survey1") 
 fims_q <- fims_q[which(years %in% years_surv)]
 
 parm_fims <- data.frame(Type = "Parameters",
-                        Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", "FishAge0Sel",
+                        Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", 
+                                      paste0("FishAge0Sel", years),
                                       paste0("Q", years_surv)),
                         fims_annualQ = c(fims_M, fims_lnR0, fims_steep, fims_sigmaR, fims_survsel0, fims_fishsel0,
                                          fims_q))
@@ -1699,7 +1701,8 @@ fims_q <- output_fixannualQ |> dplyr::filter(label == "log_q", fleet == "survey1
 fims_q <- fims_q[which(years %in% years_surv)]
 
 parm_fims <- data.frame(Type = "Parameters",
-                        Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", "FishAge0Sel",
+                        Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel",
+                                      paste0("FishAge0Sel", years),
                                       paste0("Q", years_surv)),
                         fims_fixannualQ = c(fims_M, fims_lnR0, fims_steep, fims_sigmaR, fims_survsel0, fims_fishsel0,
                                          fims_q))
@@ -1734,7 +1737,8 @@ fims_q <- output_blockannualQ |> dplyr::filter(label == "log_q", fleet == "surve
 fims_q <- fims_q[which(years %in% years_surv)]
 
 parm_fims <- data.frame(Type = "Parameters",
-                        Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", "FishAge0Sel",
+                        Component = c("M", "ln(R0)", "Steepness", "SigmaR", "SurvAge0Sel", 
+                                      paste0("FishAge0Sel", years),
                                       paste0("Q", years_surv)),
                         fims_blockannualQ = c(fims_M, fims_lnR0, fims_steep, fims_sigmaR, fims_survsel0, fims_fishsel0,
                                          fims_q))
@@ -1756,7 +1760,6 @@ fims_smry_blockannualQ <- rbind(like_fims, parm_fims, bio_fims)
 rm(fims_M, fims_lnR0, fims_steep, fims_sigmaR, fims_survsel0, fims_fishsel0, fims_q,
    parm_fims, bio_fims, like_fims)
 
-
 smry <- cbind(ss3_smry,
               ss3_fimslike_smry |> dplyr::select(ss3_fimslike),
               fims_smry_singleQ |> dplyr::select(fims_singleQ), 
@@ -1765,7 +1768,7 @@ smry <- cbind(ss3_smry,
               fims_smry_blockannualQ |> dplyr::select(fims_blockannualQ))
 
 knitr::kable(smry)
-write.csv(smry, "figures/SWFSC-mackerel-smrycomparison.csv", row.names = FALSE)
+write.csv(smry, "figures/SWFSC-mackerel-smrycomparison_tvfishsel.csv", row.names = FALSE)
 }
 ```
 
